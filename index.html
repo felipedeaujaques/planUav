@@ -1,260 +1,296 @@
-<html>
+<!DOCTYPE html>
+<html lang="en">
 <head>
-<meta name="viewport" content="initial-scale=1.0, width=device-width" />
-<link rel="stylesheet" type="text/css" href="https://js.cit.api.here.com/v3/3.0/mapsjs-ui.css" />
-<script type="text/javascript" src="https://js.cit.api.here.com/v3/3.0/mapsjs-core.js"></script>
-<script type="text/javascript" src="https://js.cit.api.here.com/v3/3.0/mapsjs-service.js"></script>
-<script type="text/javascript" src="https://js.cit.api.here.com/v3/3.0/mapsjs-ui.js"></script>
-<script type="text/javascript" src="https://js.cit.api.here.com/v3/3.0/mapsjs-mapevents.js"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="initial-scale=1.0, width=device-width">
+<title>planUav – drone flight planning</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+	integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+	integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 <script src="./flyLib.js"></script>
-    <style>
-      html, body {
-        font-family: Verdana, Geneva, sans-serif; 
-        height: 100%; 
-        width: 100%;
-		margin: 0; 
-        padding: 0;
-      }
-	  #instructions {
-		float: right;
-		border-style: dotted;
-		text-align: center;
-	  }
-	  #inputdiv {
-	  	float: left;
-	  }
-	  table {
-	  	font-size: 10pt;
-	  }
-	  #output {
-	  	position: relative;
-	  	font-size: 10pt;
-	  }
-    </style>
+<style>
+	html, body, #map { height: 100%; margin: 0; }
+	#map.drawing { cursor: crosshair; }
+	.panel {
+		width: min(320px, calc(100vw - 20px));
+		max-height: calc(100vh - 20px);
+		overflow-y: auto;
+		box-sizing: border-box;
+		padding: 10px 14px;
+		background: rgba(255, 255, 255, 0.94);
+		border-radius: 8px;
+		box-shadow: 0 1px 6px rgba(0, 0, 0, 0.35);
+		font: 13px/1.4 system-ui, sans-serif;
+		color: #222;
+	}
+	.panel-head { display: flex; justify-content: space-between; align-items: center; }
+	.panel-head h1 { font-size: 16px; margin: 0; }
+	.panel-head button { border: 0; background: none; font-size: 18px; line-height: 1; padding: 0 4px; }
+	.panel.collapsed { width: auto; }
+	.panel.collapsed .panel-body { display: none; }
+	.panel-body { margin-top: 8px; }
+	fieldset { border: 1px solid #ddd; border-radius: 6px; margin: 0 0 10px; padding: 6px 10px; }
+	legend { font-weight: 600; padding: 0 4px; }
+	label { display: grid; grid-template-columns: 1fr 96px; align-items: center; gap: 8px; margin: 3px 0; }
+	label.inline { display: inline-flex; gap: 4px; margin-right: 10px; }
+	input[type=number], select { width: 100%; box-sizing: border-box; padding: 2px 4px; font: inherit; }
+	button { font: inherit; padding: 4px 10px; cursor: pointer; }
+	button.primary { width: 100%; padding: 7px; font-weight: 600; background: #2E64FE; color: #fff; border: 0; border-radius: 6px; }
+	.hint { color: #666; font-size: 12px; margin: 4px 0; }
+	table { width: 100%; border-collapse: collapse; }
+	td { padding: 2px 0; border-bottom: 1px solid #eee; }
+	td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+	.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; vertical-align: middle; }
+	.hidden { display: none; }
+</style>
 </head>
 <body>
-	<div id="map" style="width: 100%; height: 50%; background: grey"></div>
-<script type="text/javascript">
-var xValues = [];
-var yValues = [];
-var polygonStorage = [];
-var newArea = new FlightArea();
-var cameraProp = new Camera();
-var store = 0;
+<div id="map"></div>
 
-function setUpClickListener(map) {
-  map.addEventListener('tap', function (evt) {
-    var coord = map.screenToGeo(evt.currentPointer.viewportX, evt.currentPointer.viewportY);
-	polygonStorage.push(coord.lat,coord.lng,0);
-	xValues.push(coord.lng);
-	yValues.push(coord.lat);
-	if (xValues.length == 4) {
-		console.log(xValues);
-		console.log(yValues);
-		addPolygonToMap(map);
-		newArea.xValues = xValues;
-		newArea.yValues = yValues;
-	} else if (xValues.length > 4) {
-		window.alert("Polygon has more than 4 corners. Please reload the page and don't close your polygon with a double click!")
-	}
-	});
-	disableButton("plygn");
-} 
+<div id="panel" class="panel">
+	<div class="panel-head">
+		<h1>planUav</h1>
+		<button type="button" id="toggle" title="Collapse">–</button>
+	</div>
+	<div class="panel-body">
+		<form id="inputform" onsubmit="event.preventDefault(); calculate();">
+			<fieldset>
+				<legend>Flight area</legend>
+				<button type="button" onclick="startDrawing()">Draw area</button>
+				<button type="button" onclick="clearArea()">Clear</button>
+				<p class="hint" id="areaStatus">Draw a 4-corner area on the map.</p>
+			</fieldset>
 
-//Adds a polygon to the map
-function addPolygonToMap(map) {
-	var lineString = new H.geo.LineString(
-    polygonStorage,
-    'values lat lng alt'
-  );
-  map.addObject(
-    new H.map.Polygon(lineString, {
-      style: {
-        fillColor: 'rgba(15, 15, 15, 0.4',
-        strokeColor: '#2E64FE',
-        lineWidth: 3
-      }
-    })
-  );
-}
-		
-function disableButton(id){
-	document.getElementById(id).disabled = true;
-}
+			<fieldset>
+				<legend>Camera</legend>
+				<label>Preset <select id="preset"><option value="">Custom</option></select></label>
+				<label>Focal length [mm] <input type="number" id="focal" value="8.8" step="any" min="0.1" required></label>
+				<label>Pixels (width) <input type="number" id="pixelnumber_x" value="5472" step="1" min="1" required></label>
+				<label>Pixels (height) <input type="number" id="pixelnumber_y" value="3078" step="1" min="1" required></label>
+				<label>Sensor width [mm] <input type="number" id="sensor_x" value="13.2" step="any" min="0.1" required></label>
+				<label>Sensor height [mm] <input type="number" id="sensor_y" value="8.0" step="any" min="0.1" required></label>
+			</fieldset>
 
-function enableButton(id) {
-	document.getElementById(id).disabled = false;
-}
+			<fieldset>
+				<legend>Flight</legend>
+				<label class="inline"><input type="radio" name="mode" value="height" checked> Fixed height</label>
+				<label class="inline"><input type="radio" name="mode" value="gsd"> Fixed resolution</label>
+				<label id="heightRow">Height [m] <input type="number" id="hg" value="80" step="any" min="0.1" required></label>
+				<label id="gsdRow" class="hidden">Resolution (GSD) [m] <input type="number" id="GSD" value="0.02" step="any" min="0.0001" disabled required></label>
+				<label>Vertical overlap (0–0.99) <input type="number" id="overlap_v" value="0.6" step="any" min="0" max="0.99" required></label>
+				<label>Horizontal overlap (0–0.99) <input type="number" id="overlap_h" value="0.6" step="any" min="0" max="0.99" required></label>
+				<label>Seconds per picture <input type="number" id="recRate" value="5" step="any" min="0.1" required></label>
+			</fieldset>
 
-var platform = new H.service.Platform({
-	app_id: '4zowBa0q4rjm8YQ6qpmU',
-	app_code: 'qQmaPQ3K6z-EvFTxQGo0Ww',
-	useCIT: true,
-	useHTTPS: true
+			<button type="submit" class="primary">Calculate</button>
+		</form>
+
+		<fieldset id="results" class="hidden" style="margin-top:10px">
+			<legend>Results</legend>
+			<table id="resultTable"></table>
+			<label class="inline" style="margin-top:6px"><input type="checkbox" id="showFootprints" checked> Show photo footprints</label>
+			<p class="hint">
+				<span class="dot" style="background:#00c853"></span> start ·
+				<span class="dot" style="background:#ff3d00"></span> photo position ·
+				dashed line: flight path
+			</p>
+		</fieldset>
+	</div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const num = (id) => $(id).valueAsNumber;
+const CAMERA_FIELDS = { focal: "focal", pNumberX: "pixelnumber_x", pNumberY: "pixelnumber_y", sensorX: "sensor_x", sensorY: "sensor_y" };
+
+// --- Map (free basemaps: OpenStreetMap and Sentinel-2 cloudless 2016, CC BY 4.0) ---
+const streets = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+	maxZoom: 19,
+	attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
 });
-
-var defaultLayers = platform.createDefaultLayers();
-
-//initialization of the map centered in Frankfurt
-var map = new H.Map(document.getElementById('map'),
-	defaultLayers.satellite.map,{
-	center: {lat:50, lng:8.6},
-	zoom: 8
+const satellite = L.tileLayer("https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg", {
+	maxZoom: 19,
+	maxNativeZoom: 14, // 10 m imagery; upscaled beyond this
+	attribution: '<a href="https://s2maps.eu">Sentinel-2 cloudless</a> by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016 &amp; 2017)'
 });
+const map = L.map("map", { center: [50, 8.6], zoom: 8, layers: [streets], zoomControl: false }); // Frankfurt area
+L.control.zoom({ position: "bottomright" }).addTo(map);
+L.control.layers({ "Streets (OpenStreetMap)": streets, "Satellite (Sentinel-2, 10 m)": satellite }).addTo(map);
+L.control.scale({ imperial: false, position: "bottomright" }).addTo(map);
 
-var behavior = new H.mapevents.Behavior(new H.mapevents.MapEvents(map));
-var ui = H.ui.UI.createDefault(map, defaultLayers);
-
-function setCameraProperties(camera) {
-	camera.focal = document.getElementById('focal').value/10; //mm to cm
-	camera.pNumberX = document.getElementById('pixelnumber_x').value;
-	camera.pNumberY = document.getElementById('pixelnumber_y').value;
-	camera.sensorX = document.getElementById('sensor_x').value/10; //mm to cm
-	camera.sensorY = document.getElementById('sensor_y').value/10;	//mm to cm
-	camera.recordingRate = (document.getElementById('recRate').value/10)*10;
-}
-
-function calcGSD() {
-	setCameraProperties(cameraProp);
-	console.log((document.getElementById("hg").value)); //m
-	var gsd = calcGSDFromHeight(cameraProp,(document.getElementById("hg").value*100)); //m to cm
-	enableButton("numPic1");
-	return document.getElementById("calculatedGSD").value = "Calculated GSD from input height: "+(gsd/100).toFixed(4)+" m."; //cm to m
-}
-
-function calcHeight(newArea) {
-	setCameraProperties(cameraProp);
-	var h = calcHeightFromGSD(cameraProp,document.getElementById('GSD').value);
-	store = h;
-	enableButton('numPic2');
-	console.log("should have enabled button")
-	return document.getElementById("maxHeightOutput").value = "Maximum height calculated from input GSD: "+(Math.round(h)) +" m."; //cm to m
-}
-
-function calcPictures(height) {
-	//length of image sides
-	console.log("Height: "+height);
-	var imageX = calcMaxDistFromFixedHeight(cameraProp.sensorX/100,height,cameraProp.focal/100); //all to m
-	var imageY = calcSmallerSide(imageX, cameraProp.pNumberX, cameraProp.pNumberY);
-	//number of images
-	var overlap_v = document.getElementById("overlap_v").value;
-	var overlap_h = document.getElementById("overlap_h").value;
-	var numberX = calcNumberOfHorizontalImages(newArea.maxLength(),imageX,overlap_v);
-	var numberY = calcNumberOfVerticalImages(newArea.minLength(),imageY,overlap_h);
-	document.getElementById("number_h").value = "Number of horizontal pictures: "+numberX+".";
-	document.getElementById("number_v").value = "Number of vertical pictures: "+numberY+".";
-	//speed
-	var speed_v = calcVelocity(cameraProp.recordingRate,overlap_v,imageY);
-	var speed_h = calcVelocity(cameraProp.recordingRate,overlap_h,imageX);
-	document.getElementById("velo_h").value = "Horizontal speed: "+speed_h*3.6+" km/h.";
-	document.getElementById("velo_v").value = "Vertical speed: "+speed_v*3.6+" km/h.";
-}
-
-window.onload = function() {
-	console.log(DJIphantom4.focal);
-	document.getElementById('focal').value = DJIphantom4.focal;
+// --- Control panel as a map overlay ---
+const panel = L.control({ position: "topleft" });
+panel.onAdd = () => {
+	const el = $("panel");
+	L.DomEvent.disableClickPropagation(el);
+	L.DomEvent.disableScrollPropagation(el);
+	return el;
 };
- </script>
- <div id="inputdiv">
-	<form id="inputform">
-		<table>
-			<tr>
-				<td>Focal Length [mm]:</td>
-				<td><input type="number" id='focal' name="focal" value=8.8 step=any min=0></td>
-			</tr>
-			<tr>
-				<td>Height [m]</td>
-				<td><input type="number" id='hg' name="hg" value=80.0></td>
-			</tr>
-			<tr>
-				<td>Desired Spatial Resolution [m]:</td>
-				<td><input type="number" id='GSD' name="GSD" value=0.02></td>
-			</tr>
-			<tr>
-				<td>Pixelnumber Width:</td>
-				<td><input type="number" id='pixelnumber_x' name="pixelnumber_x" value=5472></td>
-			</tr>
-			<tr>
-				<td>Pixelnumber Height:</td>
-				<td><input type="number" id='pixelnumber_y' name="pixelnumber_y" value=3078></td>
-			</tr>
-			<tr>
-				<td>Sensor Width [mm]:</td>
-				<td><input type="number" id='sensor_x' name="sensor_x" value=13.2></td>
-			</tr>
-			<tr>
-				<td>Sensor Height [mm]:</td>
-				<td><input type="number" id='sensor_y' name="sensor_y" value=8.0></td>
-			</tr>
-			<tr>
-				<td>Vertical Overlapping from 0 to 0.99:</td>
-				<td><input type="number" id='overlap_v' name="overlap_v" value=0.6></td>
-			</tr>
-			<tr>
-				<td>Horizontal Overlapping from 0 to 0.99:</td>
-				<td><input type="number" id='overlap_h' name="overlap_h" value=0.6></td>
-			</tr>
-			<tr>
-				<td>Recording rate [sec] per picture:</td>
-				<td><input type="number" id='recRate' name="recRate" value=5.0></td>
-			</tr>
-		</table>
-	</form>
-</div>
-<div id="buttons">
-<table>
-<tr>
-	<td>
-		<button id="plygn" onclick="setUpClickListener(map)">Draw polygon</button>
-	</td>
-</tr>
-<tr>
-	<td>	
-		<button id="calcGSD" onclick="calcGSD()">Calculate GSD from fixed height</button>
-		<button id="maxheight" onclick="calcHeight(newArea)">Calculate height from fixed GSD</button>
-	</td>
-</tr>
-<tr>
-	<td>
-		<button id="numPic1" disabled=true onclick="calcPictures(document.getElementById('hg').value)">Calculate pictures with default height</button>
- 		<button id="numPic2" disabled=true onclick="calcPictures(store)">Calculate pictures with calculated height</button>
-	</td>
-</table>
-</div>
-<div id="output">
-<ul style="list-style-type:none">	
-	<li>
-		<output type="number" id="maxHeightOutput"></output>
-	</li>
-	<li>
-		<output type="number" id="calculatedGSD"></output>
-	</li>
-<li>
-		<output type="number" id="number_h"></output>
-	</li>
-<li>
-		<output type="number" id="number_v"></output>
-	</li>
-<li>
-		<output type="number" id="velo_h"></output>
-	</li>
-<li>
-		<output type="number" id="velo_v"></output>
-	</li>
-</ul>
-</div>
-<div id="instructions">
-<span>Instructions:<br></span>
-<span>
-Change the parameters.
-By clicking the button "Draw polygon" you can click into the map to draw a rectangle with 4 corners. Do not finish the polygon with a double click.
-If you want to calculate the height from a desired resolution, you have to enter the resolution
-and press "Calculate height from fixed GSD".
-If you want to calculate the GSD from a fixed input height, you press "Calculate GSD from fixed height".
-The respective buttons to calculate the number of pictures and the maximum velocity of the drone will be enabled,
-if you use the before mentioned buttons.
-The map uses unprojected geographic coordinates.
-</span>
-</div>
+panel.addTo(map);
+$("toggle").addEventListener("click", () => {
+	const collapsed = $("panel").classList.toggle("collapsed");
+	$("toggle").textContent = collapsed ? "+" : "–";
+	$("toggle").title = collapsed ? "Expand" : "Collapse";
+});
+
+// --- Drawing the flight area ---
+const CORNERS = 4;
+const STYLE = { color: "#2E64FE", weight: 3, fillColor: "#0f0f0f", fillOpacity: 0.4 };
+const drawLayer = L.layerGroup().addTo(map);
+let area = new FlightArea();
+let corners = [];
+let drawing = false;
+
+function setDrawing(on) {
+	drawing = on;
+	$("map").classList.toggle("drawing", on);
+	on ? map.doubleClickZoom.disable() : map.doubleClickZoom.enable();
+}
+
+function startDrawing() {
+	clearArea();
+	setDrawing(true);
+	$("areaStatus").textContent = `Click ${CORNERS} corners on the map.`;
+}
+
+function clearArea() {
+	setDrawing(false);
+	drawLayer.clearLayers();
+	clearPlan();
+	corners = [];
+	area = new FlightArea();
+	$("areaStatus").textContent = "Draw a 4-corner area on the map.";
+	if (!$("results").classList.contains("hidden")) refresh();
+}
+
+map.on("click", (e) => {
+	if (!drawing) return;
+	corners.push(e.latlng);
+	L.circleMarker(e.latlng, { radius: 4, color: STYLE.color }).addTo(drawLayer);
+	if (corners.length < CORNERS) {
+		$("areaStatus").textContent = `Corner ${corners.length} of ${CORNERS} set.`;
+		return;
+	}
+	setDrawing(false);
+	L.polygon(corners, STYLE).addTo(drawLayer);
+	area = new FlightArea(corners.map((c) => c.lng), corners.map((c) => c.lat));
+	$("areaStatus").textContent =
+		`Area set: longest side ${Math.round(area.maxLength())} m, shortest side ${Math.round(area.minLength())} m.`;
+	refresh();
+});
+
+// --- Photo plan on the map ---
+const MAX_DRAWN_PHOTOS = 10000;
+map.createPane("footprints").style.zIndex = 410;
+map.createPane("plan").style.zIndex = 420;
+const footprintLayer = L.layerGroup().addTo(map);
+const planLayer = L.layerGroup().addTo(map);
+const footprintRenderer = L.canvas({ pane: "footprints" });
+const planRenderer = L.canvas({ pane: "plan" });
+
+function clearPlan() {
+	footprintLayer.clearLayers();
+	planLayer.clearLayers();
+}
+
+function drawPlan(plan) {
+	for (const footprint of plan.footprints) {
+		L.polygon(footprint, { renderer: footprintRenderer, color: "#ffb300", weight: 1, fillOpacity: 0.08, interactive: false })
+			.addTo(footprintLayer);
+	}
+	L.polyline(plan.photos, { renderer: planRenderer, color: "#ff3d00", weight: 2, dashArray: "6 4", interactive: false })
+		.addTo(planLayer);
+	plan.photos.forEach((p, i) => {
+		const start = i === 0;
+		L.circleMarker(p, { renderer: planRenderer, radius: start ? 6 : 3, weight: 1, fillOpacity: 1, color: start ? "#00c853" : "#ff3d00" })
+			.bindTooltip(start ? "Photo 1 (start)" : `Photo ${i + 1}`)
+			.addTo(planLayer);
+	});
+}
+
+$("showFootprints").addEventListener("change", (e) => {
+	e.target.checked ? footprintLayer.addTo(map) : footprintLayer.remove();
+});
+
+// --- Camera presets ---
+for (const name in DRONES) $("preset").add(new Option(name, name));
+$("preset").addEventListener("change", (e) => {
+	const drone = DRONES[e.target.value];
+	if (drone) for (const key in CAMERA_FIELDS) $(CAMERA_FIELDS[key]).value = drone[key];
+});
+for (const key in CAMERA_FIELDS) $(CAMERA_FIELDS[key]).addEventListener("input", () => { $("preset").value = ""; });
+
+// --- Fixed height or fixed resolution ---
+document.querySelectorAll("input[name=mode]").forEach((radio) => radio.addEventListener("change", () => {
+	const byHeight = radio.value === "height";
+	$("heightRow").classList.toggle("hidden", !byHeight);
+	$("gsdRow").classList.toggle("hidden", byHeight);
+	$("hg").disabled = !byHeight;
+	$("GSD").disabled = byHeight;
+}));
+
+// --- Calculation ---
+function readCamera() {
+	// focal and sensor sizes in cm
+	return new Camera(num("focal") / 10, num("pixelnumber_x"), num("pixelnumber_y"),
+		num("sensor_x") / 10, num("sensor_y") / 10, num("recRate"));
+}
+
+function calculate() {
+	const camera = readCamera();
+	const byHeight = document.querySelector("input[name=mode]:checked").value === "height";
+	const rows = [];
+	let height; // m
+	if (byHeight) {
+		height = num("hg");
+		rows.push(["GSD at this height", (calcGSDFromHeight(camera, height * 100) / 100).toFixed(4) + " m"]);
+	} else {
+		height = calcHeightFromGSD(camera, num("GSD"));
+		rows.push(["Maximum height for this GSD", Math.round(height) + " m"]);
+	}
+
+	clearPlan();
+	if (area.xValues.length === CORNERS) {
+		const overlapV = num("overlap_v");
+		const overlapH = num("overlap_h");
+		const imageX = calcMaxDistFromFixedHeight(camera.sensorX / 100, height, camera.focal / 100); // m
+		const imageY = calcSmallerSide(imageX, camera.pNumberX, camera.pNumberY); // m
+		const kmh = (mps) => (mps * 3.6).toFixed(1) + " km/h";
+		// Same pairing as the picture counts: image long side and vertical overlap along the area's longest side.
+		const plan = planPhotoPositions(area, imageX, imageY, overlapV, overlapH);
+		rows.push(
+			["Image footprint", `${imageX.toFixed(1)} × ${imageY.toFixed(1)} m`],
+			["Horizontal pictures", calcNumberOfImages(area.maxLength(), imageX, overlapV)],
+			["Vertical pictures", calcNumberOfImages(area.minLength(), imageY, overlapH)],
+			["Horizontal speed", kmh(calcVelocity(camera.recordingRate, overlapH, imageX))],
+			["Vertical speed", kmh(calcVelocity(camera.recordingRate, overlapV, imageY))],
+			["Photos in flight plan", `${plan.photos.length} on ${plan.lines} lines`],
+			["Flight path length", (plan.pathLength / 1000).toFixed(2) + " km"]
+		);
+		if (plan.photos.length <= MAX_DRAWN_PHOTOS) drawPlan(plan);
+		else rows.push(["Map", `too many photos to draw (> ${MAX_DRAWN_PHOTOS})`]);
+	} else {
+		rows.push(["Pictures and flight plan", "draw an area first"]);
+	}
+
+	$("resultTable").replaceChildren(...rows.map(([label, value]) => {
+		const tr = document.createElement("tr");
+		tr.insertCell().textContent = label;
+		tr.insertCell().textContent = value;
+		return tr;
+	}));
+	$("results").classList.remove("hidden");
+}
+
+// Recalculate shortly after any change, if all inputs are valid.
+let refreshTimer;
+function refresh() {
+	clearTimeout(refreshTimer);
+	refreshTimer = setTimeout(() => { if ($("inputform").checkValidity()) calculate(); }, 200);
+}
+$("inputform").addEventListener("input", refresh);
+$("preset").addEventListener("change", refresh);
+</script>
 </body>
 </html>

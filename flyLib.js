@@ -1,184 +1,186 @@
 "use strict";
 
-function FlightArea(xValues,yValues) {
+const EARTH_RADIUS_M = 6378137;
+
+const toRad = (deg) => deg * Math.PI / 180;
+
+// Great-circle distance in meters between two lat/lng points (haversine).
+function haversineDistance(lat1, lng1, lat2, lng2) {
+	const a = Math.sin(toRad(lat2 - lat1) / 2) ** 2 +
+		Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(toRad(lng2 - lng1) / 2) ** 2;
+	return EARTH_RADIUS_M * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+// Flight area polygon: xValues are longitudes, yValues are latitudes, in drawing order.
+class FlightArea {
+	constructor(xValues = [], yValues = []) {
 		this.xValues = xValues;
 		this.yValues = yValues;
-		this.maxLength = function () {
-										var R = 6378.137; // Radius of earth in KM
-										var storage = [];
-										//handling of distance calculation between first and last element in array
-										var dLat = this.yValues[3] * Math.PI / 180 - this.yValues[0] * Math.PI / 180;
-										var dLon = this.xValues[3] * Math.PI / 180 - this.xValues[0] * Math.PI / 180;
-										var a = Math.sin(dLat/2) * Math.sin(dLat/2) +
-												Math.cos(this.yValues[0] * Math.PI / 180) * Math.cos(this.yValues[3] * Math.PI / 180) *
-												Math.sin(dLon/2) * Math.sin(dLon/2);
-										var c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
-										var d = R * c * 1000; //from km to meters
-										storage.push(d);
-										xValues = this.xValues;
-									for (var i = 1; i < xValues.length;i++) {
-										dLat = this.yValues[i] * Math.PI / 180 - this.yValues[i-1] * Math.PI / 180;
-										dLon = this.xValues[i] * Math.PI / 180 - this.xValues[i-1] * Math.PI / 180;
-										a = Math.sin(dLat/2) * Math.sin(dLat/2) +
-												Math.cos(this.yValues[i-1] * Math.PI / 180) * Math.cos(this.yValues[i] * Math.PI / 180) *
-												Math.sin(dLon/2) * Math.sin(dLon/2);
-										c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
-										d = R * c * 1000; //from km to meters
-										storage.push(d);
-									}
-										return Math.max(...storage);
-									};
-		this.minLength = function () {
-									var R = 6378.137; // Radius of earth in KM
-									var storage = [];
-									//handling of distance calculation between first and last element in array
-									var dLat = this.yValues[3] * Math.PI / 180 - this.yValues[0] * Math.PI / 180;
-									var dLon = this.xValues[3] * Math.PI / 180 - this.xValues[0] * Math.PI / 180;
-									var a = Math.sin(dLat/2) * Math.sin(dLat/2) +
-											Math.cos(this.yValues[0] * Math.PI / 180) * Math.cos(this.yValues[3] * Math.PI / 180) *
-											Math.sin(dLon/2) * Math.sin(dLon/2);
-									var c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
-									var d = R * c * 1000; //from km to meters
-									storage.push(d);
-								for (var i = 1; i < xValues.length;i++) {
-									dLat = this.yValues[i] * Math.PI / 180 - this.yValues[i-1] * Math.PI / 180;
-									dLon = this.xValues[i] * Math.PI / 180 - this.xValues[i-1] * Math.PI / 180;
-									a = Math.sin(dLat/2) * Math.sin(dLat/2) +
-											Math.cos(this.yValues[i-1] * Math.PI / 180) * Math.cos(this.yValues[i] * Math.PI / 180) *
-											Math.sin(dLon/2) * Math.sin(dLon/2);
-									c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
-									d = R * c * 1000; //from km to meters
-									storage.push(d);
-								}
-									return Math.min(...storage);
-								};
-	this.LowerLeft = function () {		
-						var lowerLeft = [Math.min(...this.xValues),Math.min(...this.yValues)];
-						return lowerLeft;
-	};
-	this.UpperRight = function ()	{
-						var upperRight = [Math.max(...this.xValues),Math.max(...this.yValues)];
-						return upperRight;
-					};
-	this.SmallestSide = function () {
-		return this.minLength();
 	}
-	this.LongestSide = function () {
-		return this.maxLenght();
-					};
-};	
 
-function Camera(focal, pNumberX, pNumberY, sensorX, sensorY, recRate) {
+	// Length in meters of every side of the closed polygon.
+	sideLengths() {
+		const x = this.xValues, y = this.yValues, n = x.length;
+		return x.map((_, i) => haversineDistance(y[i], x[i], y[(i + 1) % n], x[(i + 1) % n]));
+	}
+
+	maxLength() { return Math.max(...this.sideLengths()); }
+	minLength() { return Math.min(...this.sideLengths()); }
+	LowerLeft() { return [Math.min(...this.xValues), Math.min(...this.yValues)]; }
+	UpperRight() { return [Math.max(...this.xValues), Math.max(...this.yValues)]; }
+}
+
+// Camera properties. Use one length unit for focal and sensor sizes.
+class Camera {
+	constructor(focal, pNumberX, pNumberY, sensorX, sensorY, recRate) {
 		this.focal = focal;
 		this.pNumberX = pNumberX;
 		this.pNumberY = pNumberY;
 		this.sensorX = sensorX;
 		this.sensorY = sensorY;
-		this.recordingRate = recRate;
+		this.recordingRate = recRate; // seconds per picture
+	}
 }
 
-/*
-Funktion
-arguments: sensor width, flight height, focal length
-return: longest side of picture 
-*/
-function calcMaxDistFromFixedHeight(sensor_x,droneHeight,focalLength) {
-		var maxDist = (sensor_x*droneHeight)/focalLength
-	return maxDist
+// Ground length of the image's long side. Result has the unit of droneHeight.
+function calcMaxDistFromFixedHeight(sensorX, droneHeight, focalLength) {
+	return sensorX * droneHeight / focalLength;
 }
-		
-/*
-Funktion um die verhältnismäßig kleinere Seitenlänge des Bildes zu berechnen;
-Function to calculate respective smaller side of the image;
-arguments: longest side of picture, pixelnumber vertical, pixelnumber horizontal;
-return: smallest side of picture;
-*/
-function calcSmallerSide(longestSideOfImage, pixelnumber_x, pixelnumber_y) {
-		if (pixelnumber_x > pixelnumber_y) {
-			var bigSide = pixelnumber_x
-			var smallSide = pixelnumber_y
+
+// Ground length of the image's short side, from its long side and the pixel counts.
+function calcSmallerSide(longestSideOfImage, pixelnumberX, pixelnumberY) {
+	return longestSideOfImage * Math.min(pixelnumberX, pixelnumberY) / Math.max(pixelnumberX, pixelnumberY);
+}
+
+// Number of images needed to cover a distance with the given overlap (0 to 0.99).
+function calcNumberOfImages(distance, imageLength, overlap) {
+	if (!(imageLength > 0) || !(overlap >= 0 && overlap < 1)) return NaN;
+	let remaining = distance - imageLength / 2;
+	let count = 1;
+	while (remaining >= imageLength / 2) {
+		remaining -= imageLength * (1 - overlap);
+		count++;
+	}
+	return count;
+}
+
+// Drone speed in m/s (rounded to 0.1) for a recording rate in seconds per picture.
+function calcVelocity(recRate, overlap, side) {
+	const length = side * (1 - overlap) / 2;
+	return Math.round(length / recRate * 10) / 10;
+}
+
+// Ground sampling distance (coarser axis). Result has the unit of height.
+function calcGSDFromHeight(camera, height) {
+	const gsdX = height * camera.sensorX / (camera.focal * camera.pNumberX);
+	const gsdY = height * camera.sensorY / (camera.focal * camera.pNumberY);
+	return Math.max(gsdX, gsdY);
+}
+
+// Maximum flight height for a GSD. Result has the unit of gsd.
+function calcHeightFromGSD(camera, gsd) {
+	const heightFromX = gsd * camera.focal * camera.pNumberX / camera.sensorX;
+	const heightFromY = gsd * camera.focal * camera.pNumberY / camera.sensorY;
+	return Math.min(heightFromX, heightFromY);
+}
+
+const mean = (values) => values.reduce((sum, v) => sum + v, 0) / values.length;
+
+// Flat x/y projection in meters around a reference point; accurate enough for areas of a few km.
+function localProjection(lat0, lng0) {
+	const ky = EARTH_RADIUS_M * Math.PI / 180;
+	const kx = ky * Math.cos(toRad(lat0));
+	return {
+		toXY: (lat, lng) => [(lng - lng0) * kx, (lat - lat0) * ky],
+		toLatLng: (x, y) => [lat0 + y / ky, lng0 + x / kx],
+	};
+}
+
+// Even-odd test: is point [x, y] inside polygon [[x, y], ...]?
+function pointInPolygon([x, y], poly) {
+	let inside = false;
+	for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+		const [xi, yi] = poly[i], [xj, yj] = poly[j];
+		if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+	}
+	return inside;
+}
+
+// Does segment a-b touch the axis-aligned rectangle? (Liang–Barsky clipping)
+function segmentHitsRect([x0, y0], [x1, y1], minX, minY, maxX, maxY) {
+	const dx = x1 - x0, dy = y1 - y0;
+	let t0 = 0, t1 = 1;
+	for (const [p, q] of [[-dx, x0 - minX], [dx, maxX - x0], [-dy, y0 - minY], [dy, maxY - y0]]) {
+		if (p === 0) {
+			if (q < 0) return false;
 		} else {
-			var bigSide = pixelnumber_y
-			var smallSide = pixelnumber_x
+			const t = q / p;
+			if (p < 0) t0 = Math.max(t0, t); else t1 = Math.min(t1, t);
+			if (t0 > t1) return false;
 		}
-	return (smallSide*longestSideOfImage)/bigSide
+	}
+	return true;
+}
+
+// Does the axis-aligned rectangle overlap the polygon?
+function rectIntersectsPolygon(minX, minY, maxX, maxY, poly) {
+	return pointInPolygon([(minX + maxX) / 2, (minY + maxY) / 2], poly) ||
+		poly.some((p, i) => segmentHitsRect(p, poly[(i + 1) % poly.length], minX, minY, maxX, maxY));
+}
+
+// Centers of `size`-long images covering [min, max] with the given overlap, centered on the range.
+function imageCenters(min, max, size, overlap) {
+	const count = calcNumberOfImages(max - min, size, overlap);
+	if (!count) return [];
+	const step = size * (1 - overlap);
+	const start = (min + max) / 2 - step * (count - 1) / 2;
+	return Array.from({ length: count }, (_, i) => start + i * step);
 }
 
 /*
-Funktion um die Anzahl der benötigten Bilder in horizontaler Richtung zu berechnen
-Function to calculate necessary number of horizontal pictures to cover area
-arguments: longest side of flight area, maximum horizontal length of image, horizontal overlap
-return: number of necessary horizontal pictures
+Photo positions that cover a flight area, in flight order: back-and-forth lines parallel to the area's longest side.
+Every photo whose footprint touches the area is kept.
+arguments: FlightArea, image length along / across the flight lines [m], overlap along / across the lines (0 to 0.99)
+return: { photos: [[lat, lng], ...], footprints: [[4 × [lat, lng]], ...], lines, pathLength [m] }
 */
-function calcNumberOfHorizontalImages(LongDistanceAOI, maxLengthOfImage, h_Overlap) {
-		var checkValHorizontal = LongDistanceAOI - maxLengthOfImage*0.5
-		var counterHorizontal = 1
-		while (checkValHorizontal >= (maxLengthOfImage/2)) {
-			checkValHorizontal -= maxLengthOfImage*(1-h_Overlap)
-			counterHorizontal += 1
+function planPhotoPositions(area, imageAlong, imageAcross, overlapAlong, overlapAcross) {
+	const lats = area.yValues, lngs = area.xValues, n = lngs.length;
+	const proj = localProjection(mean(lats), mean(lngs));
+	const pts = lngs.map((lng, i) => proj.toXY(lats[i], lng));
+
+	// Rotate so the longest side lies on the x axis.
+	let angle = 0, longest = -1;
+	pts.forEach(([x, y], i) => {
+		const [qx, qy] = pts[(i + 1) % n];
+		const len = Math.hypot(qx - x, qy - y);
+		if (len > longest) { longest = len; angle = Math.atan2(qy - y, qx - x); }
+	});
+	const cos = Math.cos(angle), sin = Math.sin(angle);
+	const poly = pts.map(([x, y]) => [x * cos + y * sin, -x * sin + y * cos]);
+	const toLatLng = ([x, y]) => proj.toLatLng(x * cos - y * sin, x * sin + y * cos);
+
+	const xs = poly.map((p) => p[0]), ys = poly.map((p) => p[1]);
+	const columns = imageCenters(Math.min(...xs), Math.max(...xs), imageAlong, overlapAlong);
+	const rows = imageCenters(Math.min(...ys), Math.max(...ys), imageAcross, overlapAcross);
+	const a = imageAlong / 2, b = imageAcross / 2;
+
+	const photos = [], footprints = [];
+	let lines = 0, pathLength = 0, last = null;
+	for (const y of rows) {
+		const line = columns.filter((x) => rectIntersectsPolygon(x - a, y - b, x + a, y + b, poly));
+		if (!line.length) continue;
+		if (lines++ % 2) line.reverse();
+		for (const x of line) {
+			if (last) pathLength += Math.hypot(x - last[0], y - last[1]);
+			last = [x, y];
+			photos.push(toLatLng([x, y]));
+			footprints.push([[x - a, y - b], [x + a, y - b], [x + a, y + b], [x - a, y + b]].map(toLatLng));
 		}
-	return counterHorizontal
+	}
+	return { photos, footprints, lines, pathLength };
 }
 
-/*
-Funktion um die Anzahl der benötigten Bilder in vertikaler Richtung zu berechnen
-Calculation of necessary pictures to cover the area vertically
-arguments: shortest side of flight area, maximum vertical length of image, vertical overlap
-return: number of necessary vertical pictures
-*/
-function calcNumberOfVerticalImages(ShortDistanceAOI, maxHeightOfImage, v_Overlap) {
-	var checkValVertical = ShortDistanceAOI - maxHeightOfImage*0.5
-	var counterVertical = 1
-		while (checkValVertical >= (maxHeightOfImage/2)) {
-			checkValVertical -= maxHeightOfImage*(1-v_Overlap)
-			counterVertical += 1
-		}
-	return counterVertical
-}
-
-/*
-Berechnung der Geschwindigkeit in m/s bei vorgegebener Aufnahmerate (Recording rate)
-Calculation of drone velocity in m/s with a certain recording rate
-arguments: recording rate, overlap horizontal, overlap vertical, vertical length of picture, horizontal length of picture
-return: vertical speed, horizontal speed
-*/
-function calcVelocity(recRate,overlap,side) {
-	var length = (side*(1-overlap))/2;
-	var speed = Math.round((length/recRate)*10)/10;
-	return speed;
-}
-
-function calcGSDFromHeight(camera,height) {
-	console.log("Height: "+height);
-	console.log("Focal: "+camera.focal);
-	console.log("SensorX	: "+camera.sensorX);
-	var gsdY = (height*camera.sensorY)/(camera.focal*camera.pNumberY);
-	var gsdX = (height*camera.sensorX)/(camera.focal*camera.pNumberX);
-	console.log(gsdY+" cm "+gsdX+" cm");
-	var maxVal = Math.max(gsdY,gsdX);
-	return maxVal;
-}
-
-function calcHeightFromGSD(camera,gsd) {
-	var heightFromX = (gsd*camera.focal*camera.pNumberX)/camera.sensorX;
-	var heightFromY = (gsd*camera.focal*camera.pNumberY)/camera.sensorY;
-	return Math.min(heightFromX,heightFromY);
-}
-
-//some drones
-var TrimbleUX5 = {
-	focal : 55,
-	pNumberX : 4912,
-	pNumberY : 3264,
-	sensorX : 23.5,
-	sensorY : 15.6
-}
-
-var DJIphantom4 = {
-	focal : 36.1250, //mm
-	pNumberX : 4000,
-	pNumberY : 3000,
-	sensorX : 13.2,
-	sensorY : 8.0
-}
-
+// Camera presets (focal and sensor in mm).
+const TrimbleUX5 = { focal: 55, pNumberX: 4912, pNumberY: 3264, sensorX: 23.5, sensorY: 15.6 };
+const DJIphantom4 = { focal: 36.1250, pNumberX: 4000, pNumberY: 3000, sensorX: 13.2, sensorY: 8.0 };
+const DRONES = { "Trimble UX5": TrimbleUX5, "DJI Phantom 4": DJIphantom4 };
