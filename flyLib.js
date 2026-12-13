@@ -180,7 +180,16 @@ function planPhotoPositions(area, imageAlong, imageAcross, overlapAlong, overlap
 	return { photos, footprints, lines, pathLength };
 }
 
-// Camera presets (focal and sensor in mm).
-const TrimbleUX5 = { focal: 55, pNumberX: 4912, pNumberY: 3264, sensorX: 23.5, sensorY: 15.6 };
-const DJIphantom4 = { focal: 36.1250, pNumberX: 4000, pNumberY: 3000, sensorX: 13.2, sensorY: 8.0 };
-const DRONES = { "Trimble UX5": TrimbleUX5, "DJI Phantom 4": DJIphantom4 };
+// Camera presets: real (not 35 mm equivalent) focal length and sensor size in mm, full image size in pixels.
+const CAMERA_PRESETS = {
+	"DJI Phantom 4": { focal: 3.61, pNumberX: 4000, pNumberY: 3000, sensorX: 6.17, sensorY: 4.63 },
+	"DJI Phantom 4 Pro / RTK (3:2)": { focal: 8.8, pNumberX: 5472, pNumberY: 3648, sensorX: 13.2, sensorY: 8.8 },
+	"DJI Mavic 3 Enterprise": { focal: 12.29, pNumberX: 5280, pNumberY: 3956, sensorX: 17.42, sensorY: 13.05 },
+	"DJI Zenmuse P1 (24 mm lens)": { focal: 24, pNumberX: 8192, pNumberY: 5460, sensorX: 35.9, sensorY: 24 },
+	"DJI Zenmuse P1 (35 mm lens)": { focal: 35, pNumberX: 8192, pNumberY: 5460, sensorX: 35.9, sensorY: 24 },
+	"senseFly S.O.D.A.": { focal: 10.6, pNumberX: 5472, pNumberY: 3648, sensorX: 13.2, sensorY: 8.8 },
+	"Sony RX1R II (WingtraOne, eBee)": { focal: 35, pNumberX: 7952, pNumberY: 5304, sensorX: 35.9, sensorY: 24 },
+	"MicaSense RedEdge-MX (per band)": { focal: 5.4, pNumberX: 1280, pNumberY: 960, sensorX: 4.8, sensorY: 3.6 },
+	// 15 mm lens: matches Trimble's published 2.4 cm GSD at the 75 m minimum flight height
+	"Trimble UX5": { focal: 15, pNumberX: 4912, pNumberY: 3264, sensorX: 23.5, sensorY: 15.6 },
+};

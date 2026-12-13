@@ -214,10 +214,10 @@ $("showFootprints").addEventListener("change", (e) => {
 });
 
 // --- Camera presets ---
-for (const name in DRONES) $("preset").add(new Option(name, name));
+for (const name in CAMERA_PRESETS) $("preset").add(new Option(name, name));
 $("preset").addEventListener("change", (e) => {
-	const drone = DRONES[e.target.value];
-	if (drone) for (const key in CAMERA_FIELDS) $(CAMERA_FIELDS[key]).value = drone[key];
+	const preset = CAMERA_PRESETS[e.target.value];
+	if (preset) for (const key in CAMERA_FIELDS) $(CAMERA_FIELDS[key]).value = preset[key];
 });
 for (const key in CAMERA_FIELDS) $(CAMERA_FIELDS[key]).addEventListener("input", () => { $("preset").value = ""; });
 
