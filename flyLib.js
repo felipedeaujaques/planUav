@@ -180,6 +180,85 @@ function planPhotoPositions(area, imageAlong, imageAcross, overlapAlong, overlap
 	return { photos, footprints, lines, pathLength };
 }
 
+// --- Export ---
+
+const round7 = (v) => Math.round(v * 1e7) / 1e7; // ~1 cm
+
+const escapeXml = (s) => String(s).replace(/[<>&'"]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", "'": "&apos;", '"': "&quot;" })[c]);
+
+// Closed, counterclockwise ring of [lng, lat] from [[lat, lng], ...] (GeoJSON right-hand rule).
+function lngLatRing(latLngs) {
+	const ring = latLngs.map(([lat, lng]) => [round7(lng), round7(lat)]);
+	const signedArea = ring.reduce((sum, [x, y], i) => {
+		const [x2, y2] = ring[(i + 1) % ring.length];
+		return sum + x * y2 - x2 * y;
+	}, 0);
+	if (signedArea < 0) ring.reverse();
+	return [...ring, ring[0]];
+}
+
+const areaLatLngs = (area) => area.yValues.map((lat, i) => [lat, area.xValues[i]]);
+
+/*
+Flight plan as a GeoJSON FeatureCollection: flight area, flight path, photo points and photo footprints.
+arguments: FlightArea, result of planPhotoPositions, summary properties (must contain height_agl_m)
+*/
+function flightPlanToGeoJSON(area, plan, info) {
+	const position = ([lat, lng]) => [round7(lng), round7(lat)];
+	const feature = (geometry, properties) => ({ type: "Feature", geometry, properties });
+	const features = [feature({ type: "Polygon", coordinates: [lngLatRing(areaLatLngs(area))] }, { name: "Flight area", ...info })];
+	if (plan.photos.length > 1) {
+		features.push(feature({ type: "LineString", coordinates: plan.photos.map(position) },
+			{ name: "Flight path", height_agl_m: info.height_agl_m, length_m: Math.round(plan.pathLength) }));
+	}
+	plan.photos.forEach((p, i) => features.push(feature({ type: "Point", coordinates: position(p) },
+		{ name: `Photo ${i + 1}`, photo: i + 1, height_agl_m: info.height_agl_m })));
+	plan.footprints.forEach((f, i) => features.push(feature({ type: "Polygon", coordinates: [lngLatRing(f)] },
+		{ name: `Footprint ${i + 1}`, photo: i + 1 })));
+	return { type: "FeatureCollection", features };
+}
+
+/*
+Flight plan as KML. The flight path and photo points are at the flight height above ground.
+arguments: FlightArea, result of planPhotoPositions, summary properties (must contain height_agl_m)
+*/
+function flightPlanToKML(area, plan, info) {
+	const h = info.height_agl_m;
+	const polygon = (latLngs) => "<Polygon><tessellate>1</tessellate><outerBoundaryIs><LinearRing><coordinates>" +
+		lngLatRing(latLngs).map(([lng, lat]) => `${lng},${lat},0`).join(" ") +
+		"</coordinates></LinearRing></outerBoundaryIs></Polygon>";
+	const airborne = (latLngs) => latLngs.map(([lat, lng]) => `${round7(lng)},${round7(lat)},${h}`).join(" ");
+	const placemark = (name, style, geometry, description = "") =>
+		`<Placemark><name>${escapeXml(name)}</name>${description && `<description>${escapeXml(description)}</description>`}` +
+		`<styleUrl>#${style}</styleUrl>${geometry}</Placemark>`;
+	const summary = Object.entries(info).map(([key, value]) => `${key}: ${value}`).join("\n");
+
+	return [
+		'<?xml version="1.0" encoding="UTF-8"?>',
+		'<kml xmlns="http://www.opengis.net/kml/2.2"><Document>',
+		"<name>planUav flight plan</name>",
+		`<description>${escapeXml(summary)}</description>`,
+		'<Style id="area"><LineStyle><color>fffe642e</color><width>3</width></LineStyle><PolyStyle><color>660f0f0f</color></PolyStyle></Style>',
+		'<Style id="path"><LineStyle><color>ff003dff</color><width>2</width></LineStyle></Style>',
+		'<Style id="photo"><IconStyle><color>ff003dff</color><scale>0.5</scale>' +
+			"<Icon><href>https://maps.google.com/mapfiles/kml/shapes/placemark_circle.png</href></Icon></IconStyle>" +
+			"<LabelStyle><scale>0</scale></LabelStyle></Style>",
+		'<Style id="footprint"><LineStyle><color>ff00b3ff</color><width>1</width></LineStyle><PolyStyle><color>1400b3ff</color></PolyStyle></Style>',
+		placemark("Flight area", "area", polygon(areaLatLngs(area)), summary),
+		plan.photos.length > 1 ? placemark("Flight path", "path",
+			`<LineString><altitudeMode>relativeToGround</altitudeMode><coordinates>${airborne(plan.photos)}</coordinates></LineString>`,
+			`${Math.round(plan.pathLength)} m at ${h} m above ground`) : "",
+		"<Folder><name>Photos</name>",
+		...plan.photos.map((p, i) => placemark(`Photo ${i + 1}`, "photo",
+			`<Point><altitudeMode>relativeToGround</altitudeMode><coordinates>${airborne([p])}</coordinates></Point>`)),
+		"</Folder>",
+		"<Folder><name>Footprints</name><visibility>0</visibility>",
+		...plan.footprints.map((f, i) => placemark(`Footprint ${i + 1}`, "footprint", polygon(f))),
+		"</Folder>",
+		"</Document></kml>",
+	].join("\n");
+}
+
 // Camera presets: real (not 35 mm equivalent) focal length and sensor size in mm, full image size in pixels.
 const CAMERA_PRESETS = {
 	"DJI Phantom 4": { focal: 3.61, pNumberX: 4000, pNumberY: 3000, sensorX: 6.17, sensorY: 4.63 },

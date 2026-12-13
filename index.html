@@ -95,6 +95,10 @@
 				<span class="dot" style="background:#ff3d00"></span> photo position ·
 				dashed line: flight path
 			</p>
+			<div id="exportRow" class="hidden">
+				<button type="button" onclick="exportPlan('kml')">Export KML</button>
+				<button type="button" onclick="exportPlan('geojson')">Export GeoJSON</button>
+			</div>
 		</fieldset>
 	</div>
 </div>
@@ -192,6 +196,8 @@ const planRenderer = L.canvas({ pane: "plan" });
 function clearPlan() {
 	footprintLayer.clearLayers();
 	planLayer.clearLayers();
+	exportData = null;
+	$("exportRow").classList.add("hidden");
 }
 
 function drawPlan(plan) {
@@ -268,6 +274,23 @@ function calculate() {
 			["Photos in flight plan", `${plan.photos.length} on ${plan.lines} lines`],
 			["Flight path length", (plan.pathLength / 1000).toFixed(2) + " km"]
 		);
+		exportData = {
+			area,
+			plan,
+			info: {
+				height_agl_m: Math.round(height * 10) / 10,
+				gsd_m: +(calcGSDFromHeight(camera, height * 100) / 100).toFixed(4),
+				camera: $("preset").value || "Custom",
+				image_along_m: +imageX.toFixed(1),
+				image_across_m: +imageY.toFixed(1),
+				overlap_along: overlapV,
+				overlap_across: overlapH,
+				seconds_per_picture: camera.recordingRate,
+				photo_count: plan.photos.length,
+				flight_lines: plan.lines,
+				path_length_m: Math.round(plan.pathLength),
+			},
+		};
 		if (plan.photos.length <= MAX_DRAWN_PHOTOS) drawPlan(plan);
 		else rows.push(["Map", `too many photos to draw (> ${MAX_DRAWN_PHOTOS})`]);
 	} else {
@@ -281,6 +304,23 @@ function calculate() {
 		return tr;
 	}));
 	$("results").classList.remove("hidden");
+	$("exportRow").classList.toggle("hidden", !exportData);
+}
+
+// --- Export ---
+let exportData = null;
+
+function exportPlan(format) {
+	if (!exportData) return;
+	const { area, plan, info } = exportData;
+	const date = new Date().toISOString().slice(0, 10);
+	const [text, type] = format === "kml"
+		? [flightPlanToKML(area, plan, info), "application/vnd.google-earth.kml+xml"]
+		: [JSON.stringify(flightPlanToGeoJSON(area, plan, info)), "application/geo+json"];
+	const url = URL.createObjectURL(new Blob([text], { type }));
+	const link = Object.assign(document.createElement("a"), { href: url, download: `flight-plan-${date}.${format}` });
+	link.click();
+	setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 // Recalculate shortly after any change, if all inputs are valid.

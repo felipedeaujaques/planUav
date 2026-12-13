@@ -9,6 +9,7 @@ Features:
 - Calculate the number of pictures (horizontally and vertically) needed to cover the area
 - Calculate the maximum drone speed for sufficient coverage
 - Show the flight plan on the map: photo positions, the back-and-forth flight path and each photo's footprint (`planPhotoPositions` in `flyLib.js`)
+- Export the flight plan as KML (Google Earth, path and photos at flight height) or GeoJSON (QGIS, geojson.io and others)
 - Camera presets for common mapping cameras (DJI Phantom 4 / 4 Pro / RTK, Mavic 3 Enterprise, Zenmuse P1, senseFly S.O.D.A., Sony RX1R II, MicaSense RedEdge-MX, Trimble UX5)
 
 `flyLib.js` holds the calculations and has no dependencies. Take care of units: the functions expect focal length and sensor size in the same unit.
