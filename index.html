@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="initial-scale=1.0, width=device-width">
+<meta name="viewport" content="initial-scale=1.0, width=device-width, viewport-fit=cover">
 <title>planUav – drone flight planning</title>
 <link rel="icon" href="./favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
@@ -26,14 +26,17 @@
 		font: 13px/1.4 system-ui, sans-serif;
 		color: #222;
 	}
-	.panel-head { display: flex; justify-content: space-between; align-items: center; }
+	.panel-head { display: flex; justify-content: space-between; align-items: center; cursor: pointer; }
 	.panel-head h1 { font-size: 16px; margin: 0; }
-	.panel-head button { border: 0; background: none; font-size: 18px; line-height: 1; padding: 0 4px; }
-	.panel.collapsed { width: auto; }
+	.panel-head button { border: 0; background: none; color: #2E64FE; padding: 2px 0; }
+	.panel-actions { display: flex; gap: 6px; margin-top: 8px; }
+	.status { margin: 6px 0 0; color: #444; }
 	.panel.collapsed .panel-body { display: none; }
-	.panel-body { margin-top: 8px; }
-	fieldset { border: 1px solid #ddd; border-radius: 6px; margin: 0 0 10px; padding: 6px 10px; }
-	legend { font-weight: 600; padding: 0 4px; }
+	.panel-body { margin-top: 10px; }
+	fieldset, details { border: 1px solid #ddd; border-radius: 6px; margin: 0 0 10px; padding: 6px 10px; }
+	legend, summary { font-weight: 600; padding: 0 4px; }
+	summary { cursor: pointer; }
+	details[open] summary { margin-bottom: 4px; }
 	label { display: grid; grid-template-columns: 1fr 96px; align-items: center; gap: 8px; margin: 3px 0; }
 	label.inline { display: inline-flex; gap: 4px; margin-right: 10px; }
 	input[type=number], select { width: 100%; box-sizing: border-box; padding: 2px 4px; font: inherit; }
@@ -45,34 +48,64 @@
 	td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
 	.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; vertical-align: middle; }
 	.hidden { display: none; }
+
+	/* Phones: the panel becomes a bottom sheet. */
+	@media (max-width: 640px) {
+		#panel {
+			position: fixed;
+			left: 0;
+			right: 0;
+			bottom: 0;
+			margin: 0;
+			width: auto;
+			max-height: 60vh;
+			max-height: 60dvh;
+			padding: 6px 16px calc(10px + env(safe-area-inset-bottom));
+			border-radius: 14px 14px 0 0;
+			font-size: 15px;
+		}
+		#panel::before { /* grab handle */
+			content: "";
+			display: block;
+			width: 36px;
+			height: 4px;
+			margin: 0 auto 8px;
+			border-radius: 2px;
+			background: #bbb;
+		}
+		.panel-actions button { flex: 1; }
+		button { padding: 9px 14px; }
+		label { grid-template-columns: 1fr 120px; margin: 6px 0; }
+		input[type=number], select { font-size: 16px; padding: 5px 6px; } /* 16px stops iOS zooming on focus */
+		.leaflet-control-zoom { display: none; } /* pinch to zoom */
+		.leaflet-bottom { bottom: var(--sheet-height, 0px); } /* keep scale and attribution above the sheet */
+	}
 </style>
 </head>
 <body>
 <div id="map"></div>
 
 <div id="panel" class="panel">
-	<div class="panel-head">
+	<div class="panel-head" id="panelHead">
 		<h1>planUav</h1>
-		<button type="button" id="toggle" title="Collapse">–</button>
+		<button type="button" id="toggle" aria-expanded="true">Hide settings</button>
 	</div>
+	<div class="panel-actions">
+		<button type="button" onclick="startDrawing()">Draw area</button>
+		<button type="button" onclick="clearArea()">Clear</button>
+	</div>
+	<p class="status" id="status">Draw a 4-corner area on the map.</p>
 	<div class="panel-body">
 		<form id="inputform" onsubmit="event.preventDefault(); calculate();">
-			<fieldset>
-				<legend>Flight area</legend>
-				<button type="button" onclick="startDrawing()">Draw area</button>
-				<button type="button" onclick="clearArea()">Clear</button>
-				<p class="hint" id="areaStatus">Draw a 4-corner area on the map.</p>
-			</fieldset>
-
-			<fieldset>
-				<legend>Camera</legend>
+			<details id="cameraBox" open>
+				<summary>Camera: <span id="cameraName">Custom</span></summary>
 				<label>Preset <select id="preset"><option value="">Custom</option></select></label>
 				<label>Focal length [mm] <input type="number" id="focal" value="8.8" step="any" min="0.1" required></label>
 				<label>Pixels (width) <input type="number" id="pixelnumber_x" value="5472" step="1" min="1" required></label>
 				<label>Pixels (height) <input type="number" id="pixelnumber_y" value="3078" step="1" min="1" required></label>
 				<label>Sensor width [mm] <input type="number" id="sensor_x" value="13.2" step="any" min="0.1" required></label>
 				<label>Sensor height [mm] <input type="number" id="sensor_y" value="8.0" step="any" min="0.1" required></label>
-			</fieldset>
+			</details>
 
 			<fieldset>
 				<legend>Flight</legend>
@@ -134,11 +167,30 @@ panel.onAdd = () => {
 	return el;
 };
 panel.addTo(map);
-$("toggle").addEventListener("click", () => {
-	const collapsed = $("panel").classList.toggle("collapsed");
-	$("toggle").textContent = collapsed ? "+" : "–";
-	$("toggle").title = collapsed ? "Expand" : "Collapse";
-});
+
+const phone = matchMedia("(max-width: 640px)");
+
+function setCollapsed(collapsed) {
+	$("panel").classList.toggle("collapsed", collapsed);
+	$("toggle").textContent = collapsed ? "Settings" : "Hide settings";
+	$("toggle").setAttribute("aria-expanded", String(!collapsed));
+}
+$("panelHead").addEventListener("click", () => setCollapsed(!$("panel").classList.contains("collapsed")));
+
+// On phones start with the sheet folded and the camera settings closed.
+if (phone.matches) {
+	setCollapsed(true);
+	$("cameraBox").open = false;
+}
+
+// Lift the map's bottom controls above the bottom sheet.
+function updateSheetHeight() {
+	$("map").style.setProperty("--sheet-height", phone.matches ? $("panel").offsetHeight + "px" : "0px");
+}
+new ResizeObserver(updateSheetHeight).observe($("panel"));
+phone.addEventListener("change", updateSheetHeight);
+
+const showStatus = (text) => { $("status").textContent = text; };
 
 // --- Drawing the flight area ---
 const CORNERS = 4;
@@ -158,7 +210,8 @@ function setDrawing(on) {
 function startDrawing() {
 	clearArea();
 	setDrawing(true);
-	$("areaStatus").textContent = `Click ${CORNERS} corners on the map.`;
+	if (phone.matches) setCollapsed(true); // free the map for drawing
+	showStatus(`Tap or click ${CORNERS} corners on the map.`);
 }
 
 function clearArea() {
@@ -167,7 +220,7 @@ function clearArea() {
 	clearPlan();
 	corners = [];
 	area = new FlightArea();
-	$("areaStatus").textContent = "Draw a 4-corner area on the map.";
+	showStatus("Draw a 4-corner area on the map.");
 	if (!$("results").classList.contains("hidden")) refresh();
 }
 
@@ -176,14 +229,13 @@ map.on("click", (e) => {
 	corners.push(e.latlng);
 	L.circleMarker(e.latlng, { radius: 4, color: STYLE.color }).addTo(drawLayer);
 	if (corners.length < CORNERS) {
-		$("areaStatus").textContent = `Corner ${corners.length} of ${CORNERS} set.`;
+		showStatus(`Corner ${corners.length} of ${CORNERS} set.`);
 		return;
 	}
 	setDrawing(false);
 	L.polygon(corners, STYLE).addTo(drawLayer);
 	area = new FlightArea(corners.map((c) => c.lng), corners.map((c) => c.lat));
-	$("areaStatus").textContent =
-		`Area set: longest side ${Math.round(area.maxLength())} m, shortest side ${Math.round(area.minLength())} m.`;
+	showStatus(`Area set: ${Math.round(area.maxLength())} × ${Math.round(area.minLength())} m.`);
 	refresh();
 });
 
@@ -227,8 +279,12 @@ for (const name in CAMERA_PRESETS) $("preset").add(new Option(name, name));
 $("preset").addEventListener("change", (e) => {
 	const preset = CAMERA_PRESETS[e.target.value];
 	if (preset) for (const key in CAMERA_FIELDS) $(CAMERA_FIELDS[key]).value = preset[key];
+	$("cameraName").textContent = e.target.value || "Custom";
 });
-for (const key in CAMERA_FIELDS) $(CAMERA_FIELDS[key]).addEventListener("input", () => { $("preset").value = ""; });
+for (const key in CAMERA_FIELDS) $(CAMERA_FIELDS[key]).addEventListener("input", () => {
+	$("preset").value = "";
+	$("cameraName").textContent = "Custom";
+});
 
 // --- Fixed height or fixed resolution ---
 document.querySelectorAll("input[name=mode]").forEach((radio) => radio.addEventListener("change", () => {
@@ -269,6 +325,7 @@ function calculate() {
 		// Same pairing as the picture counts: image long side and vertical overlap along the area's longest side.
 		const plan = planPhotoPositions(area, imageX, imageY, overlapV, overlapH);
 		rows.push(
+			["Area (longest × shortest side)", `${Math.round(area.maxLength())} × ${Math.round(area.minLength())} m`],
 			["Image footprint", `${imageX.toFixed(1)} × ${imageY.toFixed(1)} m`],
 			["Horizontal pictures", calcNumberOfImages(area.maxLength(), imageX, overlapV)],
 			["Vertical pictures", calcNumberOfImages(area.minLength(), imageY, overlapH)],
@@ -308,6 +365,11 @@ function calculate() {
 	}));
 	$("results").classList.remove("hidden");
 	$("exportRow").classList.toggle("hidden", !exportData);
+	if (exportData) {
+		const { photo_count, flight_lines, path_length_m, gsd_m, height_agl_m } = exportData.info;
+		showStatus(`${photo_count} photos · ${flight_lines} lines · ${(path_length_m / 1000).toFixed(1)} km · ` +
+			`GSD ${(gsd_m * 100).toFixed(1)} cm at ${Math.round(height_agl_m)} m`);
+	}
 }
 
 // --- Export ---
